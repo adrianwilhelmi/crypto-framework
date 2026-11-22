@@ -76,7 +76,7 @@ public:
 	}
 
 	constexpr void set_bit(std::size_t bit_idx, bool val) noexcept{
-		if(bit_idx >= static_cast<std::size_t>(N)) return;
+		if(bit_idx >= N) [[unlikely]] return;
 		if(val){
 			words_[bit_idx / 64] |= (1ULL << (bit_idx % 64));
 		}
@@ -454,6 +454,52 @@ public:
 			}
 		}
 		return oss.str();
+	}
+
+	static constexpr std::uint64_t ct_mask(bool cond) noexcept{
+		if(std::is_constant_evaluated())
+			return cond ? ~0ULL : 0ULL;
+		std::uint64_t v = cond ? 1ULL : 0ULL;
+		asm volatile("" : "+r"(v) : : );
+		return -v;
+	}
+
+	static constexpr void cswap(BigInt& a, BigInt& b, bool swap) noexcept{
+		const std::uint64_t mask = ct_mask(swap);
+		for(std::size_t i = 0; i < word_count; ++i){
+			const std::uint64_t diff = mask & (a.words_[i] ^ b.words_[i]);
+			a.words_[i] ^= diff;
+			b.words_[i] ^= diff;
+		}
+	}
+
+	static constexpr BigInt select(
+			const BigInt& when_true,
+			const BigInt& when_false,
+			bool cond){
+		const std::uint64_t mask = ct_mask(cond);
+		BigInt res;
+		for(std::size_t i = 0; i < word_count; ++i){
+			res.words_[i] = 
+				when_false.words_[i] ^ (mask & (when_true.words_[i] ^ when_false.words_[i]));
+		}
+		res.words_[word_count - 1] &= top_mask_;
+		return res;
+	}
+
+	constexpr bool ct_is_zero() const noexcept{
+		std::uint64_t acc = 0;
+		for(std::size_t i = 0; i < word_count; ++i){
+			acc |= words_[i];
+		}
+		return acc == 0;
+	}
+
+	constexpr bool ct_eq(const BigInt& rhs) const noexcept{
+		std::uint64_t diff = 0;
+		for(std::size_t i = 0; i < word_count; ++i)
+			diff |= (words_[i] ^ rhs.words_[i]);
+		return diff == 0;
 	}
 
 private:

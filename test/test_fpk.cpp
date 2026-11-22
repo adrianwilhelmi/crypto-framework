@@ -1,6 +1,7 @@
 #include<array>
 #include<type_traits>
 #include<iostream>
+#include<cmath>
 
 #include"bigint.hpp"
 #include"fp.hpp"
@@ -213,6 +214,56 @@ void test_fpk_big_field(){
 	ASSERT_TRUE((a+a).is_zero());
 }
 
+void test_fpk_inverses(){
+	constexpr BigInt<2> two(2);
+	using Field163 = Fpk<two,163,Polynomial163>;
+
+	for(std::size_t bit = 0; bit < 163; ++bit){
+		Field163 a;
+		a[bit] = 1;
+
+		Field163 inv1 = a.inv();
+		Field163 inv2 = a.inv_gcd();
+		ASSERT_EQ(inv1, inv2);
+		ASSERT_EQ(a*inv2, Field163(Fp<two>(1)));
+	}
+
+	Field163 all_ones;
+	for(std::size_t bit = 0; bit < 163; ++bit){
+		all_ones[bit] = 1;
+	}
+
+	ASSERT_EQ(all_ones.inv(), all_ones.inv_gcd());
+	ASSERT_EQ(all_ones*all_ones.inv_gcd(), Field163(Fp<two>(1)));
+}
+
+static constexpr BigInt<32> prime_1e9_7(1000000007ULL);
+struct P1e9_4{
+    static constexpr std::array<Fp<prime_1e9_7>, 5> value = []() {
+        std::array<Fp<prime_1e9_7>, 5> arr{};
+        arr[4] = Fp<prime_1e9_7>(1);
+        arr[1] = Fp<prime_1e9_7>(1);
+        arr[0] = Fp<prime_1e9_7>(2);
+        return arr;
+    }();
+};
+
+void test_fpk_inverses2(){
+	using FieldLarge = Fpk<prime_1e9_7, 4, P1e9_4>;
+
+    for (std::size_t deg = 0; deg < 4; ++deg) {
+        FieldLarge mono;
+        mono[deg] = Fp<prime_1e9_7>(1);
+        ASSERT_EQ(mono.inv(), mono.inv_gcd());
+        ASSERT_EQ(mono * mono.inv_gcd(), FieldLarge(1));
+
+        FieldLarge neg_mono;
+        neg_mono[deg] = Fp<prime_1e9_7>(1000000006ULL); // -1 mod p
+        ASSERT_EQ(neg_mono.inv(), neg_mono.inv_gcd());
+        ASSERT_EQ(neg_mono * neg_mono.inv_gcd(), FieldLarge(1));
+    }
+}
+
 void tests_fpk(){
 	test_fpk_xsquared();
 	test_fpk_ord();
@@ -224,4 +275,6 @@ void tests_fpk(){
 	test_binary_field_boundary_k64();
 	test_general_fpk_arithmetic();
 	test_fpk_big_field();
+	test_fpk_inverses();
+	test_fpk_inverses2();
 }

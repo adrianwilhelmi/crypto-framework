@@ -62,25 +62,35 @@ public:
 		return *this;
 	}
 
-	constexpr Fp& operator+=(const Fp& rhs) noexcept {
+	constexpr Fp& operator+=(const Fp& rhs) noexcept{
 		bint_t diff = Modulus - rhs.value_;
-		if(value_ >= diff){
-			value_ -= diff;
-		}
-		else{
-			value_ += rhs.value_;
-		}
+		bool wrap = (value_ >= diff);
+		value_ = bint_t::select(
+			value_ - diff,
+			value_ + rhs.value_,
+			wrap
+		);
 		return *this;
 	}
 
-	constexpr Fp& operator-=(const Fp& rhs) noexcept {
-		if(value_ < rhs.value_){
-			value_ = Modulus - (rhs.value_ - value_);
-		}
-		else{
-			value_ -= rhs.value_;
-		}
-		return*this;
+	constexpr Fp& operator-=(const Fp& rhs) noexcept{
+		bool borrow = (value_ < rhs.value_);
+		value_ = bint_t::select(
+			Modulus - (rhs.value_ - value_),
+			value_ - rhs.value_,
+			borrow
+		);
+		return *this;
+	}
+
+	constexpr Fp operator-() const noexcept{
+		Fp res;
+		res.value_ = bint_t::select(
+			bint_t(0),
+			Modulus - value_,
+			value_.ct_is_zero()
+		);
+		return res;
 	}
 
 	constexpr Fp& operator*=(const Fp& rhs) noexcept {
@@ -112,14 +122,6 @@ public:
 		return lhs /= rhs;
 	}
 
-	constexpr Fp operator-() const noexcept{
-		if(value_.is_zero()) return*this;
-
-		Fp res;
-		res.value_ = Modulus - value_;
-		return res;
-	}
-
 	constexpr bool operator==(const Fp& rhs) const noexcept = default;
 
 	constexpr Fp inv() const{
@@ -141,6 +143,91 @@ public:
 		}
 
 		return result;
+	}
+
+	constexpr Fp inv_gcd() const{
+		if(value_.is_zero()) throw std::domain_error("0 has no inverse in Fp");
+
+		bint_t r0 = Modulus;
+		bint_t r1 = value_;
+		Fp t0(0);
+		Fp t1(1);
+
+		while(!r1.is_zero()){
+			bint_t q = r0/r1;
+			bint_t r2 = r0 % r1;
+
+			Fp t2 = t0 - Fp(q) * t1;
+
+			r0 = r1;
+			r1 = r2;
+			t0 = t1;
+			t1 = t2;
+		}
+
+		return t0;
+	}
+
+	static constexpr void cswap(Fp& a, Fp& b, bool swap) noexcept{
+		bint_t::cswap(a.value_, b.value_, swap);
+	}
+
+	static constexpr Fp select(
+			const Fp& when_true, const Fp& when_false, bool cond){
+		Fp res;
+		res.value_ = bint_t::select(
+			when_true.value_,
+			when_false.value_,
+			cond
+		);
+		return res;
+	}
+
+	constexpr bool ct_is_zero() const noexcept{
+		return value_.ct_is_zero();
+	}
+
+	constexpr bool ct_eq(const Fp& rhs) const noexcept{
+		return value_.ct_eq(rhs.value_);
+	}
+
+	template<typename ExpType = bint_t>
+	constexpr Fp pow_ct(const ExpType& exponent) const{
+		Fp r0(1ULL);
+		Fp r1 = *this;
+
+		if constexpr(std::is_integral_v<ExpType>){
+			using UExp = std::make_unsigned_t<ExpType>;
+			const UExp exp = static_cast<UExp>(exponent);
+			constexpr std::size_t total_bits = sizeof(UExp)*8;
+
+			for(std::size_t i = total_bits; i-- > 0;){
+				const bool bit = ((exp >> i) & UExp(1)) != 0;
+				cswap(r0, r1, bit);
+				r1 *= r0;
+				r0 *= r0;
+				cswap(r0, r1, bit);
+			}
+		}
+		else{
+			constexpr std::size_t total_bits = static_cast<std::size_t>(ExpType::bits);
+
+			for(std::size_t i = total_bits; i-- > 0;){
+				const bool bit = exponent.get_bit(i);
+				cswap(r0,r1,bit);
+				r1 *= r0;
+				r0 *= r0;
+				cswap(r0,r1,bit);
+			}
+		}
+
+		return r0;
+	}
+
+	constexpr Fp inv_ct() const{
+		if(ct_is_zero())
+			throw std::domain_error("0 has no inverse in Fp");
+		return pow_ct(Modulus - 2);
 	}
 
 private:

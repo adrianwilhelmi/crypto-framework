@@ -61,7 +61,18 @@ void test_fp_big_prime(){
     static_assert(compile_time_check, "constexpr failed");
 }
 
+void test_fp_inverses(){
+	constexpr BigInt<3> modulus(7);
+	using Fp7 = Fp<modulus>;
+
+	for(int i = 1; i < 7; ++ i){
+		Fp7 a(i);
+		ASSERT_EQ(a.inv(), a.inv_gcd());
+	}
+}
+
 void tests_fp(){
 	test_fp_basic_arithmetic();
 	test_fp_big_prime();
+	test_fp_inverses();
 }

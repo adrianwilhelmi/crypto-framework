@@ -118,7 +118,7 @@ public:
 
 		for(int d = 2 * k - 2; d >= k; --d){
 			const BaseFp factor = product[d];
-			if(factor == BaseFp(0)) continue;
+			//if(factor == BaseFp(0)) continue;
 
 			for(int i = 0; i <= k; ++i){
 				product[d-k+i] -= factor * irred_[i];
@@ -175,6 +175,67 @@ public:
 		return result;
 	}
 
+	constexpr FpkImpl inv_gcd() const{
+		if(is_zero()){
+			throw std::domain_error("div by 0 in fpk");
+		}
+
+		std::array<BaseFp, k+1> r0 = irred_;
+		std::array<BaseFp, k+1> r1{};
+		for(std::size_t i = 0; i < k; ++i) r1[i] = element_[i];
+
+		std::array<BaseFp, k+1> t0{};
+		std::array<BaseFp, k+1> t1{};
+		t1[0] = BaseFp(1);
+
+		auto deg = [](const std::array<BaseFp,k+1>& poly) constexpr -> int{
+			for(int i = k; i >= 0; --i){
+				if(poly[i] != BaseFp(0)) return i;
+			}
+			return -1;
+		};
+
+		int d0 = deg(r0);
+		int d1 = deg(r1);
+
+		while(d1 >= 0){
+			int dt1 = deg(t1);
+
+			while(d0 >= d1){
+				int shift = d0 - d1;
+				BaseFp factor = r0[d0] / r1[d1];
+
+				for(int i = 0; i <= d1; ++i){
+					r0[i+shift] -= factor*r1[i];
+				}
+				for(int i = 0; i <= dt1; ++i){
+					t0[i+shift] -= factor*t1[i];
+				}
+
+				d0 = deg(r0);
+			}
+
+			auto tmp_r = r0;
+			r0 = r1;
+			r1 = tmp_r;
+
+			auto tmp_t = t0;
+			t0 = t1;
+			t1 = tmp_t;
+
+			d0 = d1;
+			d1 = deg(r1);
+		}
+
+		BaseFp inv_lead = r0[0].inv();
+		FpkImpl result;
+		for(std::size_t i = 0; i < k; ++i){
+			result[i] = t0[i] * inv_lead;
+		}
+
+		return result;
+	}
+
 	constexpr FpkImpl& operator/=(const FpkImpl& rhs){
 		return *this *= rhs.inv();
 	}
@@ -222,6 +283,90 @@ public:
 		return irred_;
 	}
 
+	static constexpr void cswap(FpkImpl& a, FpkImpl& b, bool swap) noexcept{
+		for(std::size_t i = 0; i < static_cast<std::size_t>(k); ++i){
+			BaseFp::cswap(a.element_[i], b.element_[i], swap);
+		}
+	}
+
+	static constexpr FpkImpl select(
+			const FpkImpl& when_true, 
+			const FpkImpl& when_false, 
+			bool cond) noexcept{
+		FpkImpl res;
+		for(std::size_t i = 0; i < static_cast<std::size_t>(k); ++i){
+			res.element_[i] = BaseFp::select(
+				when_true.element_[i],
+				when_false.element_[i],
+				cond
+			);
+		}
+		return res;
+	}
+
+	constexpr bool ct_is_zero() const noexcept{
+		bool all_zero = true;
+		for(std::size_t i = 0; i < static_cast<std::size_t>(k); ++i){
+			all_zero &= element_[i].ct_is_zero();
+		}
+		return all_zero;
+	}
+
+	constexpr bool ct_eq(const FpkImpl& rhs) const noexcept{
+		bool eq = true;
+		for(std::size_t i = 0; i < static_cast<std::size_t>(k); ++i)
+			eq &= element_[i].ct_eq(rhs.element_[i]);
+		return eq;
+	}
+
+	template<typename ExpType = bint_t>
+	constexpr FpkImpl pow_ct(const ExpType& exponent) const{
+		FpkImpl r0(BaseFp(1));
+		FpkImpl r1 = *this;
+
+		if constexpr(std::is_integral_v<ExpType>){
+			using UExp = std::make_unsigned_t<ExpType>;
+			const UExp exp = static_cast<UExp>(exponent);
+			constexpr std::size_t total_bits = sizeof(UExp) * 8;
+
+			for(std::size_t i = total_bits; i-- > 0;){
+				const bool bit = ((exp >> i) & UExp(1)) != 0;
+				cswap(r0, r1, bit);
+				r1 *= r0;
+				r0 *= r0;
+				cswap(r0, r1, bit);
+			}
+		}
+		else{
+			constexpr std::size_t total_bits = 
+				static_cast<std::size_t>(ExpType::bits);
+
+			for(std::size_t i = total_bits; i-- > 0;){
+				const bool bit = exponent.get_bit(i);
+				cswap(r0, r1, bit);
+				r1 *= r0;
+				r0 *= r0;
+				cswap(r0, r1, bit);
+			}
+		}
+		return r0;
+	}
+
+	constexpr FpkImpl inv_ct() const{
+		if(ct_is_zero())
+			throw std::domain_error("div by 0 in FpkImpl");
+
+		FpkImpl result = pow_ct(p-2);
+		FpkImpl power = pow_ct(p);
+
+		for(int i = 1; i < k; ++i){
+			result *= power.pow_ct(p-1);
+			if(i+1<k) power = power.pow_ct(p);
+		}
+
+		return result;
+	}
+
 private:
 	std::array<BaseFp, k> element_;
 	inline static constexpr std::array<BaseFp,k+1> irred_ = IrreduciblePolynomial::value;
@@ -236,6 +381,7 @@ class FpkBinaryImpl{
 public:
 	using bint_t = std::decay_t<decltype(p)>;
 	static constexpr bint_t characteristic = p;
+	static constexpr int extension_degree = k;
 
 	using BaseFp = Fp<p>;
 
@@ -312,6 +458,7 @@ public:
 		return *this += rhs;
 	}
 
+	/*
 	// shift and xor
 	constexpr FpkBinaryImpl& operator*=(const FpkBinaryImpl& rhs) noexcept{
 		FpkBinaryImpl res;
@@ -328,6 +475,7 @@ public:
 		*this=res;
 		return *this;
 	}
+	*/
 
 	constexpr FpkBinaryImpl inv() const{
 		if(is_zero()) throw std::domain_error("div by 0 in FpkBinaryImpl<2,k>");
@@ -340,6 +488,93 @@ public:
 			result *= power;
 		}
 
+		return result;
+	}
+
+	constexpr FpkBinaryImpl inv_gcd() const{
+		if(is_zero()) throw std::domain_error("div by 0 in FpkBinaryImpl<2,k>");
+
+		constexpr std::size_t ext_words = static_cast<std::size_t>((k+64)/64);
+
+		std::array<std::uint64_t, ext_words> r0{};
+		for(std::size_t i = 0; i < word_count; ++i){
+			r0[i] = irred_words_[i];
+		}
+
+		r0[static_cast<std::size_t>(k)/64] |= (1ULL << (static_cast<std::size_t>(k)%64));
+
+		std::array<std::size_t, ext_words> r1{};
+		for(std::size_t i = 0; i < word_count; ++i) r1[i] = words_[i];
+
+		std::array<uint64_t, ext_words> t0{};
+		std::array<uint64_t, ext_words> t1{};
+		t1[0] = 1ULL;
+
+		auto deg = [](const std::array<uint64_t, ext_words>& poly) constexpr noexcept -> int{
+			for(std::size_t w = ext_words; w-- > 0; ){
+				if(poly[w] != 0){
+					for(int b = 63; b >= 0; --b){
+						if((poly[w] >> b) & 1ULL){
+							return static_cast<int>(w*64)+b;
+						}
+					}
+				}
+			}
+			return -1;
+		};
+
+		auto xor_shifted = [](std::array<std::uint64_t, ext_words>& dst,
+                              const std::array<std::uint64_t, ext_words>& src,
+                              int shift) constexpr noexcept {
+            const std::size_t w_shift = static_cast<std::size_t>(shift) / 64;
+            const std::size_t b_shift = static_cast<std::size_t>(shift) % 64;
+
+            if (b_shift == 0) {
+                for (std::size_t i = 0; i + w_shift < ext_words; ++i) {
+                    dst[i + w_shift] ^= src[i];
+                }
+            } else {
+                const std::size_t inv_b = 64 - b_shift;
+                for (std::size_t i = 0; i + w_shift < ext_words; ++i) {
+                    dst[i + w_shift] ^= (src[i] << b_shift);
+                    if (i + w_shift + 1 < ext_words) {
+                        dst[i + w_shift + 1] ^= (src[i] >> inv_b);
+                    }
+                }
+            }
+        };
+
+		int d0 = k;
+		int d1 = deg(r1);
+
+		while(d1 > 0){
+			while(d0 >= d1){
+				int shift = d0 - d1;
+				xor_shifted(r0, r1, shift);
+				xor_shifted(t0, t1, shift);
+				d0 = deg(r0);
+			}
+
+			auto tmp_r = r0;
+			r0 = r1;
+			r1 = tmp_r;
+
+			auto tmp_t = t0;
+			t0 = t1;
+			t1 = tmp_t;
+
+			d0 = d1;
+			d1 = deg(r1);
+		}
+
+		if(d1 < 0){
+			throw std::domain_error("element not invertible in f2m");
+		}
+
+		FpkBinaryImpl result;
+		for(std::size_t i = 0; i < word_count; ++i){
+			result.words_[i] = t1[i];
+		}
 		return result;
 	}
 
@@ -402,6 +637,97 @@ public:
 		return IrreduciblePolynomial::value;
 	}
 
+	static constexpr void cswap(FpkBinaryImpl& a, FpkBinaryImpl& b, bool swap) noexcept {
+		const std::uint64_t mask = BigInt<k>::ct_mask(swap);
+		for (std::size_t i = 0; i < word_count; ++i) {
+			const std::uint64_t diff = mask & (a.words_[i] ^ b.words_[i]);
+			a.words_[i] ^= diff;
+			b.words_[i] ^= diff;
+		}
+	}
+
+	static constexpr FpkBinaryImpl select(
+			const FpkBinaryImpl& when_true, const FpkBinaryImpl& when_false, bool cond) noexcept {
+		const std::uint64_t mask = BigInt<k>::ct_mask(cond);
+		FpkBinaryImpl res;
+		for (std::size_t i = 0; i < word_count; ++i) {
+			res.words_[i] = 
+				when_false.words_[i] ^ (mask & (when_true.words_[i] ^ when_false.words_[i]));
+		}
+		return res;
+	}
+
+	constexpr bool ct_is_zero() const noexcept{
+		std::uint64_t acc = 0;
+		for (std::size_t i = 0; i < word_count; ++i)
+			acc |= words_[i];
+		return acc == 0;
+	}
+
+	constexpr bool ct_eq(const FpkBinaryImpl& rhs) const noexcept{
+		std::uint64_t diff = 0;
+		for (std::size_t i = 0; i < word_count; ++i)
+			diff |= (words_[i] ^ rhs.words_[i]);
+		return diff == 0;
+	}
+
+	constexpr FpkBinaryImpl& operator*=(const FpkBinaryImpl& rhs) noexcept {
+		FpkBinaryImpl res;
+		FpkBinaryImpl a = *this;
+
+		for (std::size_t i = 0; i < static_cast<std::size_t>(k); ++i) {
+			const bool bit = ((rhs.words_[i / 64] >> (i % 64)) & 1ULL) != 0;
+			const std::uint64_t mask = BigInt<k>::ct_mask(bit);
+			for (std::size_t w = 0; w < word_count; ++w) {
+				res.words_[w] ^= (a.words_[w] & mask);
+			}
+			a.shift_left_and_reduce();
+		}
+
+		*this = res;
+		return *this;
+	}
+
+	template<typename ExpType = std::uint64_t>
+	constexpr FpkBinaryImpl pow_ct(const ExpType& exponent) const {
+		FpkBinaryImpl r0(BaseFp(1));
+		FpkBinaryImpl r1 = *this;
+
+		if constexpr (std::is_integral_v<ExpType>) {
+			using UExp = std::make_unsigned_t<ExpType>;
+			const UExp exp = static_cast<UExp>(exponent);
+			constexpr std::size_t total_bits = sizeof(UExp) * 8;
+
+			for (std::size_t i = total_bits; i-- > 0; ) {
+				const bool bit = ((exp >> i) & UExp(1)) != 0;
+				cswap(r0, r1, bit);
+				r1 *= r0;
+				r0 *= r0;
+				cswap(r0, r1, bit);
+			}
+		} else {
+			constexpr std::size_t total_bits = static_cast<std::size_t>(ExpType::bits);
+
+			for (std::size_t i = total_bits; i-- > 0; ) {
+				const bool bit = exponent.get_bit(i);
+				cswap(r0, r1, bit);
+				r1 *= r0;
+				r0 *= r0;
+				cswap(r0, r1, bit);
+			}
+		}
+
+		return r0;
+	}
+
+	constexpr FpkBinaryImpl inv_ct() const{
+		if(ct_is_zero())
+			throw std::domain_error("div by 0 in FpkBinaryImpl<2,k>");
+
+		constexpr BigInt<k> exp = BigInt<k>::max() - BigInt<k>(1);
+		return pow_ct(exp);
+	}
+
 private:
 	std::array<std::uint64_t, word_count> words_{};
 
@@ -424,10 +750,11 @@ private:
 
 	// 1 bitshift into left and reduce modulo irreducible polynomial
 	constexpr void shift_left_and_reduce() noexcept{
-		bool msb = ((*this)[k-1] == 1);
+		const bool msb = ((words_[(k - 1) / 64] >> ((k - 1) % 64)) & 1ULL) != 0;
+		const std::uint64_t mask = BigInt<k>::ct_mask(msb);
 		std::uint64_t carry = 0;
 
-		for(std::size_t i = 0; i < word_count; ++i){
+		for (std::size_t i = 0; i < word_count; ++i) {
 			std::uint64_t next_carry = words_[i] >> 63;
 			words_[i] = (words_[i] << 1) | carry;
 			carry = next_carry;
@@ -435,10 +762,8 @@ private:
 
 		words_[word_count - 1] &= top_mask_;
 
-		if(msb){
-			for(std::size_t i = 0; i < word_count; ++i){
-				words_[i] ^= irred_words_[i];
-			}
+		for (std::size_t i = 0; i < word_count; ++i) {
+			words_[i] ^= (irred_words_[i] & mask);
 		}
 	}
 
