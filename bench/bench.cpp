@@ -4,7 +4,7 @@ void exp_benchmarks();
 void inv_benchmarks();
 
 int main(){
-	//exp_benchmarks();
+	exp_benchmarks();
 	inv_benchmarks();
 
 	return 0;

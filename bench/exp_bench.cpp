@@ -298,6 +298,8 @@ void exp_benchmarks(){
 
         const std::vector<std::tuple<std::string, std::size_t, std::size_t, std::uint64_t>> scalars = {
             {"1-bit  (HW=1)",  1,  1,  1ULL},
+            {"16-bit (HW=1)",  16,  1,  1ULL << 15},
+            {"32-bit (HW=1)",  32,  1,  1ULL << 31},
             {"64-bit (HW=1)",  64, 1,  1ULL << 63},
             {"64-bit (HW=32)", 64, 32, 0xAAAAAAAAAAAAAAAAULL},
             {"64-bit (HW=64)", 64, 64, ~0ULL}
